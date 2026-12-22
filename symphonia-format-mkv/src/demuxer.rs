@@ -346,21 +346,49 @@ impl<'s> MkvReader<'s> {
         let actual_ts = 'out: loop {
             // Skip frames from the buffer until the given timestamp
             while let Some(frame) = self.frames.front() {
-                let next_frame_pts = frame
-                    .pts
-                    .into_ts()
-                    .checked_add(frame.dur.into_dur())
-                    .ok_or(Error::SeekError(SeekErrorKind::OutOfRange))?;
+                if frame.track_num != track_id {
+                    self.frames.pop_front();
+                    continue;
+                }
 
-                if next_frame_pts >= ts && frame.track_num == track_id {
-                    break 'out frame.pts.into_ts();
+                if frame.dur.get() > 0 {
+                    let next_frame_pts = frame
+                        .pts
+                        .into_ts()
+                        .checked_add(frame.dur.into_dur())
+                        .ok_or(Error::SeekError(SeekErrorKind::OutOfRange))?;
+
+                    if next_frame_pts >= ts {
+                        break 'out frame.pts.into_ts();
+                    }
                 }
                 else {
-                    self.frames.pop_front();
+                    // Nepantla: sin duración, el paquete llega hasta la marca del bloque siguiente. Si
+                    // todavía no se conoce, se lee más.
+                    let next = self
+                        .frames
+                        .iter()
+                        .find(|f| f.track_num == track_id && f.pts != frame.pts)
+                        .map(|f| f.pts.into_ts());
+
+                    match next {
+                        Some(next) if next > ts => break 'out frame.pts.into_ts(),
+                        Some(_) => (),
+                        None => break,
+                    }
                 }
+
+                self.frames.pop_front();
             }
 
             if !self.next_element()? {
+                // Nepantla: el último bloque no tiene siguiente. Sirve si lo pedido no pasa del final.
+                let past_end = self.media_info.duration.is_some_and(|dur| ts.get() > dur.get() as i64);
+
+                if let Some(frame) = self.frames.front().filter(|_| !past_end) {
+                    break frame.pts.into_ts();
+                }
+
                 // There are no more elements.
                 return Err(Error::SeekError(SeekErrorKind::OutOfRange));
             }
