@@ -138,6 +138,10 @@ impl<'s> AiffReader<'s> {
                     // The length of the sound data chunk must also be known.
                     let ssnd_ref = ssnd.as_ref().expect("ssnd assigned a few lines above");
                     if let Some(len) = ssnd_ref.len {
+                        // Nepantla: en un archivo cortado no hay nada detrás del audio.
+                        if mss.byte_len().is_some_and(|total| u64::from(len) > total - mss.pos()) {
+                            break;
+                        }
                         mss.ignore_bytes(u64::from(len))?;
                     }
                     else {
