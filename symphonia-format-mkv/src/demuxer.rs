@@ -27,7 +27,7 @@ use crate::schema::{MkvElement, MkvSchema};
 use crate::segment::{
     AttachmentsElement, BlockGroupElement, ChaptersElement, CuesElement, EbmlHeaderElement,
     InfoElement, MatroskaTicks, NonZeroMatroskaTicks, SeekHeadElement, SegmentTicks,
-    SignedTrackTicks, TagsElement, TargetTagsMap, TracksElement,
+    TagsElement, TargetTagsMap, TracksElement,
 };
 
 const MKV_FORMAT_INFO: FormatInfo =
@@ -369,17 +369,12 @@ impl<'s> MkvReader<'s> {
         Ok(SeekedTo { track_id, required_ts: ts, actual_ts })
     }
 
-    fn seek_track_by_ts_atomic(
-        &mut self,
-        id: u32,
-        tb: TimeBase,
-        ts: Timestamp,
-    ) -> Result<SeekedTo> {
+    fn seek_track_by_ts_atomic(&mut self, id: u32, ts: Timestamp) -> Result<SeekedTo> {
         // Save the iterator and cluster states to restore in-case of and error.
         let iter_state = self.iter.save_state();
         let cluster_state = self.current_cluster;
 
-        match self.seek_track_by_ts(id, tb, ts) {
+        match self.seek_track_by_ts(id, ts) {
             Err(err) => {
                 // Restore saved iterator and cluster states.
                 self.iter.restore_state(iter_state)?;
@@ -390,23 +385,21 @@ impl<'s> MkvReader<'s> {
         }
     }
 
-    fn seek_track_by_ts(&mut self, id: u32, tb: TimeBase, ts: Timestamp) -> Result<SeekedTo> {
+    fn seek_track_by_ts(&mut self, id: u32, ts: Timestamp) -> Result<SeekedTo> {
         log::debug!("seeking track_id={id} to ts={ts}");
 
         // If cues exist, seek to the nearest cue point.
         if let Some(cues) = &self.cues {
             let mut target_cue_point = None;
 
-            // Cue points store timestamps in Matroska ticks while the timestamp being seeked to is
-            // in signed Track ticks. Convert to unsigned Matroska ticks for iterating the cue
-            // points. If the timestamp is negative, then this is an error because cue points only
-            // contain unsigned Matroska ticks.
-            let ts = SignedTrackTicks::from(ts)
-                .try_into_matroska_ticks(tb)
-                .ok_or(Error::SeekError(SeekErrorKind::OutOfRange))?;
+            // Nepantla: el índice va en ticks del segmento, y lo pedido en ticks de la pista: se
+            // comparan en ticks de la pista. Una marca negativa no está en el índice.
+            let ts = u64::try_from(ts.get())
+                .map_err(|_| Error::SeekError(SeekErrorKind::OutOfRange))?;
+            let scale = self.track_states.get(&id).map_or(1.0, |t| t.track_timestamp_scale);
 
             for cue_point in &cues.points {
-                if cue_point.time > ts {
+                if cue_point.time.into_track_ticks(scale).get() > ts {
                     break;
                 }
                 target_cue_point = Some(cue_point);
@@ -437,18 +430,22 @@ impl<'s> MkvReader<'s> {
                 _ => return seek_error(SeekErrorKind::Unseekable),
             };
 
-            // Convert the cue point's timestamp (Matroska ticks) into Segment ticks for the cluster
-            // state.
-            let timestamp = target_cue_point.time.into_segment_ticks(
-                self.media_info.time_base.expect("media info time base always populated"),
-            );
-
             // Update the current cluster metadata.
-            self.current_cluster =
-                Some(ClusterState { timestamp: Some(timestamp), start: cluster.pos() });
+            self.current_cluster = Some(ClusterState { timestamp: None, start: cluster.pos() });
 
             // Descend into the cluster element.
             self.iter.push_element()?;
+
+            // Nepantla: la hora del grupo es la suya (Timestamp), no la de la entrada del índice, que
+            // puede apuntar a un bloque a mitad del grupo.
+            while let Some(child) = self.iter.next_header()? {
+                if child.element_type() == MkvElement::Timestamp {
+                    if let Some(cc) = self.current_cluster.as_mut() {
+                        cc.timestamp = self.iter.read_u64()?.map(SegmentTicks::from);
+                    }
+                    break;
+                }
+            }
 
             // If a cluster relative position is available, seek to the exact simple block or
             // block group element.
@@ -613,14 +610,11 @@ impl FormatReader for MkvReader<'_> {
                     }
                 };
                 let track_id = track.id;
-                self.seek_track_by_ts_atomic(track_id, tb, ts)
+                self.seek_track_by_ts_atomic(track_id, ts)
             }
             SeekTo::Timestamp { ts, track_id } => {
                 match self.tracks.iter().find(|t| t.id == track_id) {
-                    Some(track) => {
-                        let tb = track.time_base.expect("track always has a timebase");
-                        self.seek_track_by_ts_atomic(track_id, tb, ts)
-                    }
+                    Some(_) => self.seek_track_by_ts_atomic(track_id, ts),
                     None => seek_error(SeekErrorKind::InvalidTrack),
                 }
             }
