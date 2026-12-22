@@ -191,7 +191,13 @@ impl AacDecoder {
                         match ext_type {
                             // EXT_SBR_DATA (0xd)
                             // EXT_SBR_DATA_CRC (0xe)
-                            0xd | 0xe => self.asc.sbr_present = true,
+                            // Nepantla: SBR (HE-AAC, y PS de HE-AACv2, que viaja dentro del SBR) no
+                            // se decodifica; antes se ignoraba y sonaba solo el núcleo AAC-LC (la mitad
+                            // del ancho de banda). Ahora se rechaza para no reproducir a medias.
+                            0xd | 0xe => {
+                                self.asc.sbr_present = true;
+                                return unsupported_error("aac: SBR (HE-AAC)");
+                            }
                             // EXT_FILL (0x0)
                             // EXT_FILL_DATA (0x1)
                             // EXT_DATA_ELEMENT (0x2)
