@@ -49,7 +49,12 @@ pub struct TrackState {
 }
 
 impl TrackState {
-    pub fn make(track_num: usize, trak: &TrakAtom, timespan: &TimeSpan) -> (Self, Track) {
+    pub fn make(
+        track_num: usize,
+        trak: &TrakAtom,
+        timespan: &TimeSpan,
+        movie_timescale: NonZero<u32>,
+    ) -> (Self, Track) {
         let mut track = Track::new(trak.tkhd.id);
 
         // Create the codec parameters using the sample description atom.
@@ -70,6 +75,31 @@ impl TrackState {
             if let Some(sample_rate) = audio.sample_rate {
                 if sample_rate == timespan.timescale.get() {
                     track.with_num_frames(timespan.duration.get());
+
+                    // Nepantla: retardo y relleno del codificador, según la lista de edición. No se
+                    // recorta nada aquí: num_frames los incluye y quien decodifica los quita.
+                    let edit = trak.edts.as_ref().and_then(|e| e.elst.as_ref()?.single_edit());
+
+                    if let Some((start, len)) = edit.filter(|e| e.0 < timespan.duration.get()) {
+                        let available = timespan.duration.get() - start;
+                        // La película suele contar en ms: si coincide con lo que queda de la pista,
+                        // salvo por el redondeo, vale lo de la pista, que es exacto.
+                        let scale = u64::from(movie_timescale.get());
+                        let wanted = (u128::from(len) * u128::from(sample_rate)
+                            / u128::from(scale)) as u64;
+                        let tick = u64::from(sample_rate).div_ceil(scale);
+
+                        let padding = if len == 0 || wanted + tick >= available {
+                            0
+                        }
+                        else {
+                            available - wanted
+                        };
+
+                        if let (Ok(delay), Ok(padding)) = (start.try_into(), padding.try_into()) {
+                            track.with_delay(delay).with_padding(padding);
+                        }
+                    }
                 }
             }
         }
@@ -315,7 +345,7 @@ impl<'s> IsoMp4Reader<'s> {
                 TimeSpan::new(trak.mdia.mdhd.timescale, duration)
             };
 
-            let (track_state, track) = TrackState::make(t, trak, &timespan);
+            let (track_state, track) = TrackState::make(t, trak, &timespan, moov.mvhd.timescale);
 
             tracks.push(track);
             track_states.push(track_state);

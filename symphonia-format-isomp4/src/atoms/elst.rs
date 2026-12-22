@@ -27,6 +27,22 @@ pub struct ElstAtom {
     entries: Vec<ElstEntry>,
 }
 
+impl ElstAtom {
+    /// Nepantla: si la lista solo recorta el principio y el final (lo que hace un codificador AAC para
+    /// quitar su retardo y su relleno), dónde empieza en la pista y cuánto dura, en unidades de la
+    /// película (0 = hasta el final). Las entradas vacías del principio no cuentan.
+    pub fn single_edit(&self) -> Option<(u64, u64)> {
+        let mut edits = self.entries.iter().filter(|e| e.media_time >= 0);
+        let edit = edits.next()?;
+        match edits.next() {
+            None if edit.media_rate_int == 1 && edit.media_rate_frac == 0 => {
+                Some((edit.media_time as u64, edit.segment_duration))
+            }
+            _ => None,
+        }
+    }
+}
+
 impl Atom for ElstAtom {
     fn read<R: ReadAtom>(it: &mut AtomIterator<R>, _header: &AtomHeader) -> Result<Self> {
         let (version, _) = it.read_extended_header()?;
