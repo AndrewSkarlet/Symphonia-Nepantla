@@ -465,8 +465,11 @@ impl<'s> MpaReader<'s> {
             if mss.is_seekable() {
                 info!("estimating duration from bitrate, may be inaccurate for vbr files");
 
+                // Nepantla: es una estimación. Solo se da como duración aproximada; si fuera el
+                // número de frames, el audio se recortaría ahí.
                 if let Some(n_mpeg_frames) = estimate_num_mpeg_frames(&mut mss) {
-                    track.with_num_frames(n_mpeg_frames * u64::from(header.num_frames()));
+                    let num_frames = n_mpeg_frames * u64::from(header.num_frames());
+                    track.with_duration(Duration::from(num_frames));
                 }
             }
         }
