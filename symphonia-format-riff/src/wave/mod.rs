@@ -293,8 +293,10 @@ impl FormatReader for WavReader<'_> {
         let actual_ts = self.packet_info.get_actual_ts(required_ts);
 
         // Calculate the absolute byte offset of the desired audio frame.
-        let seek_pos =
-            self.data_start_pos + (actual_ts.get() as u64 * self.packet_info.block_size.get());
+        // Nepantla: en ADPCM un bloque lleva muchos frames; se cuentan bloques, no frames.
+        let seek_pos = self.data_start_pos
+            + (actual_ts.get() as u64 / self.packet_info.frames_per_block.get()
+                * self.packet_info.block_size.get());
 
         // If the reader supports seeking we can seek directly to the frame's offset wherever it may
         // be.
