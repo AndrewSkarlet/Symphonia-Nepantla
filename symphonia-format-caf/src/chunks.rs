@@ -11,7 +11,7 @@ use symphonia_core::{
     audio::{AmbisonicBFormat, ChannelLabel, Channels, Position, layouts},
     codecs::audio::{AudioCodecId, well_known::*},
     errors::{Error, Result, decode_error, unsupported_error},
-    io::{MediaSourceStream, ReadBytes},
+    io::{MediaSource, MediaSourceStream, ReadBytes},
     units::{Duration, Timestamp},
 };
 
@@ -250,7 +250,9 @@ impl AudioData {
 
         let data_len = (chunk_size - edit_count_offset) as u64;
         debug!("data_len: {data_len}");
-        reader.ignore_bytes(data_len)?;
+        // Nepantla: en un archivo cortado hay menos audio del que se declara: se salta lo que hay.
+        let available = MediaSource::byte_len(reader).map_or(data_len, |total| total.saturating_sub(start_pos));
+        reader.ignore_bytes(data_len.min(available))?;
         Ok(Self { _edit_count: edit_count, start_pos, data_len: Some(data_len) })
     }
 }
