@@ -106,14 +106,21 @@ pub fn probe_stream_end(
 
     // Optimization: Try a linear scan of the last few pages first. This will cover all
     // non-chained physical streams, which is the majority of cases.
-    if byte_range_end >= linear_scan_len && byte_range_start <= byte_range_end - linear_scan_len {
-        reader.seek(SeekFrom::Start(byte_range_end - linear_scan_len))?;
-    }
-    else {
-        reader.seek(SeekFrom::Start(byte_range_start))?;
-    }
+    //
+    // Nepantla: si el archivo está cortado, en ese tramo puede no caber ni una página entera (las de
+    // FLAC son grandes): se mira el doble hacia atrás hasta encontrar una.
+    let mut scan_len = linear_scan_len;
 
-    pages.next_page(reader)?;
+    loop {
+        let scan_start = byte_range_end.saturating_sub(scan_len).max(byte_range_start);
+        reader.seek(SeekFrom::Start(scan_start))?;
+
+        match pages.next_page(reader) {
+            Ok(_) => break,
+            Err(err) if scan_start == byte_range_start => return Err(err),
+            Err(_) => scan_len = scan_len.saturating_mul(2),
+        }
+    }
 
     let result = scan_stream_end(reader, pages, streams, byte_range_end);
 
