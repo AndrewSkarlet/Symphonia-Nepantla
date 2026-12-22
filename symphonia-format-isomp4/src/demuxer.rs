@@ -80,7 +80,15 @@ impl TrackState {
                     // recorta nada aquí: num_frames los incluye y quien decodifica los quita.
                     let edit = trak.edts.as_ref().and_then(|e| e.elst.as_ref()?.single_edit());
 
-                    if let Some((start, len)) = edit.filter(|e| e.0 < timespan.duration.get()) {
+                    if timespan.duration.get() == 0 {
+                        // Un archivo por fragmentos no dice cuánto dura: el retardo vale igual, y el
+                        // relleno no se sabe.
+                        if let Some(Ok(delay)) = edit.map(|e| u32::try_from(e.0)) {
+                            track.with_delay(delay);
+                        }
+                    }
+                    else if let Some((start, len)) = edit.filter(|e| e.0 < timespan.duration.get())
+                    {
                         let available = timespan.duration.get() - start;
                         // La película suele contar en ms: si coincide con lo que queda de la pista,
                         // salvo por el redondeo, vale lo de la pista, que es exacto.
