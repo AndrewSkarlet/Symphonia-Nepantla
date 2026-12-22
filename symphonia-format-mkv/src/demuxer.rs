@@ -545,11 +545,11 @@ impl<'s> MkvReader<'s> {
                         };
 
                         // Get block data and duration.
-                        let (data, duration) = match block_type {
-                            MkvElement::SimpleBlock => (self.iter.read_binary()?, None),
+                        let (data, duration, discard) = match block_type {
+                            MkvElement::SimpleBlock => (self.iter.read_binary()?, None, None),
                             MkvElement::BlockGroup => {
                                 let group = self.iter.read_master_element::<BlockGroupElement>()?;
-                                (group.data, group.duration)
+                                (group.data, group.duration, group.discard_padding)
                             }
                             _ => unreachable!(),
                         };
@@ -564,6 +564,22 @@ impl<'s> MkvReader<'s> {
                         )? {
                             warn!("pts for block is too large");
                             return Ok(false);
+                        }
+
+                        // Nepantla: el relleno del final va en el último paquete del bloque, en
+                        // muestras, que es como lo recortan los decodificadores.
+                        if let (Some(discard), Some(frame)) = (discard, self.frames.back_mut()) {
+                            let rate = self
+                                .tracks
+                                .iter()
+                                .find(|t| t.id == frame.track_num)
+                                .and_then(|t| t.codec_params.as_ref()?.audio()?.sample_rate);
+
+                            if let (Some(rate), Ok(ns)) = (rate, u64::try_from(discard.get())) {
+                                frame.trim_end = (u128::from(ns) * u128::from(rate) + 500_000_000)
+                                    .div_euclid(1_000_000_000)
+                                    as u64;
+                            }
                         }
                     }
                     // All other elements.
@@ -659,12 +675,15 @@ impl FormatReader for MkvReader<'_> {
     fn next_packet(&mut self) -> Result<Option<Packet>> {
         loop {
             if let Some(frame) = self.frames.pop_front() {
-                return Ok(Some(Packet::new(
+                let mut packet = Packet::new(
                     frame.track_num,
                     frame.pts.into_ts(),
                     frame.dur.into_dur(),
                     frame.data,
-                )));
+                );
+                packet.trim_end = Duration::new(frame.trim_end);
+
+                return Ok(Some(packet));
             }
 
             if !self.next_element()? {

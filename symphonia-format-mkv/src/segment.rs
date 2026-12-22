@@ -165,6 +165,14 @@ impl From<NonZeroU64> for NonZeroMatroskaTicks {
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SignedMatroskaTicks(i64);
 
+impl SignedMatroskaTicks {
+    /// Get the underlying value.
+    #[inline]
+    pub const fn get(self) -> i64 {
+        self.0
+    }
+}
+
 impl From<i64> for SignedMatroskaTicks {
     #[inline]
     fn from(value: i64) -> Self {
