@@ -430,6 +430,9 @@ impl<'s> MkvReader<'s> {
                 _ => return seek_error(SeekErrorKind::Unseekable),
             };
 
+            // Nepantla: los paquetes que esperaban son de la posición anterior.
+            self.frames.clear();
+
             // Update the current cluster metadata.
             self.current_cluster = Some(ClusterState { timestamp: None, start: cluster.pos() });
 
