@@ -507,7 +507,7 @@ impl<R: ReadEbml, S: EbmlSchema> EbmlIterator<R, S> {
         let depth = self.depth();
 
         // Read an EBML element header.
-        let header = EbmlElementHeader::read(&mut self.reader, depth, &self.schema)?;
+        let mut header = EbmlElementHeader::read(&mut self.reader, depth, &self.schema)?;
 
         // let indent = 2 * header.depth as usize;
         // log::trace!(
@@ -567,7 +567,16 @@ impl<R: ReadEbml, S: EbmlSchema> EbmlIterator<R, S> {
             // It is invalid for a child element's end position to exceed its parent's end position.
             // The element may be discarded in such cases.
             if let Some(child_end) = header.end() {
-                if child_end > parent_end {
+                // Nepantla: un archivo cortado declara más de lo que hay. Lo que contiene otros
+                // elementos (el segmento, el grupo del corte) llega hasta el final del archivo.
+                let is_master = header
+                    .element_info
+                    .is_some_and(|info| info.data_type() == EbmlDataType::Master);
+
+                if child_end > parent_end && is_master && Some(parent_end) == self.len {
+                    header.data_size = Some(parent_end - header.data_pos());
+                }
+                else if child_end > parent_end {
                     // TODO: Maybe scan for other elements instead of skipping to the end of the
                     // parent?
                     log::debug!("element out-of-bounds, ignoring");

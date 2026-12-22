@@ -174,11 +174,15 @@ impl<'s> MkvReader<'s> {
                 it.pop_elements_upto(MkvElement::Segment)?;
 
                 // Seek the iterator to the child element.
-                it.seek_to_child(pos)?;
+                //
+                // Nepantla: en un archivo cortado, lo que va al final (índice, etiquetas) no está.
+                if it.seek_to_child(pos).is_err() {
+                    continue;
+                }
 
                 // Resume iteration.
-                let element_type = match it.next_header()? {
-                    Some(header) => header.element_type(),
+                let element_type = match it.next_header() {
+                    Ok(Some(header)) => header.element_type(),
                     _ => continue,
                 };
 
@@ -194,24 +198,26 @@ impl<'s> MkvReader<'s> {
                     }
                     MkvElement::Tags => {
                         // Multiple tags element per segment allowed.
-                        tags.push(it.read_master_element::<TagsElement>()?);
+                        if let Ok(element) = it.read_master_element::<TagsElement>() {
+                            tags.push(element);
+                        }
                     }
                     MkvElement::Cues => {
-                        cues = Some(it.read_master_element::<CuesElement>()?);
+                        cues = it.read_master_element::<CuesElement>().ok();
                     }
                     MkvElement::Attachments => {
                         // Only one attachments element per segment is expected.
                         if attachments.is_some() {
                             log::warn!("unexpected attachments element after meta seek");
                         }
-                        attachments = Some(it.read_master_element::<AttachmentsElement>()?);
+                        attachments = it.read_master_element::<AttachmentsElement>().ok();
                     }
                     MkvElement::Chapters => {
                         // Only one chapters element per segment is expected.
                         if chapters.is_some() {
                             log::warn!("unexpected chapters element after meta seek");
                         }
-                        chapters = Some(it.read_master_element::<ChaptersElement>()?)
+                        chapters = it.read_master_element::<ChaptersElement>().ok();
                     }
                     _ => (),
                 }
@@ -226,6 +232,7 @@ impl<'s> MkvReader<'s> {
         // first cluster.
         if is_seekable {
             let cluster_pos = current_cluster.as_ref().map(|cluster| cluster.start).unwrap_or(0);
+            it.pop_elements_upto(MkvElement::Segment)?;
             it.seek_to_child(cluster_pos)?;
             let _ = it.next_header()?;
         }
